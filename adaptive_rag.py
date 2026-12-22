@@ -179,17 +179,92 @@ def rewrite_query(state: GraphState) -> dict:
 
 
 def web_search(state: GraphState) -> dict:
-    print(f"  [2] Searching the web for: {state['question']!r}")
-    docs = []
-    backends = ("brave", "duckduckgo", "mojeek", "yahoo", "google", "wikipedia")
+    import json
+    import re
+    import urllib.request
+    from urllib.parse import quote, urlencode
 
+    query = state["question"]
+    print(f"  [2] Searching the web for: {query!r}")
+    docs = []
+    seen_urls = set()
+
+    # Strip conversational lead-ins so Wikipedia search ranks the main topic first
+    cleaned_query = re.sub(
+        r"^(?:(?:then|and|so|please|can you|could you)\s+)*"
+        r"(?:tell me\s+)?"
+        r"(?:(?:who|what|where|when)\s+(?:is|are|was|were)\s+)?"
+        r"(?:the\s+)?",
+        "",
+        query.strip(),
+        flags=re.IGNORECASE,
+    ).strip(" ?.")
+    wiki_query = cleaned_query if len(cleaned_query) >= 3 else query.strip()
+
+    # 1. Official Wikipedia Action API (no key, no scraper block)
     try:
-        with DDGS(timeout=6) as ddgs:
+        params = urlencode(
+            {
+                "action": "query",
+                "format": "json",
+                "generator": "search",
+                "gsrsearch": wiki_query,
+                "gsrnamespace": 0,
+                "gsrlimit": 3,
+                "prop": "extracts|info",
+                "inprop": "url",
+                "exintro": 1,
+                "explaintext": 1,
+                "exchars": 1200,
+                "exlimit": 3,
+            }
+        )
+        req = urllib.request.Request(
+            f"https://en.wikipedia.org/w/api.php?{params}",
+            headers={
+                "User-Agent": (
+                    "AdaptiveRAGAssistant/1.0 "
+                    "(https://github.com/aryandhamanii/adaptive-rag-assistant)"
+                )
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        pages = list((payload.get("query") or {}).get("pages", {}).values())
+        pages.sort(key=lambda p: p.get("index", 999))
+        wiki_added = 0
+        for page in pages:
+            title = (page.get("title") or "").strip()
+            extract = (page.get("extract") or "").strip()
+            if not title or not extract:
+                continue
+            raw_url = page.get("fullurl") or (
+                f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}"
+            )
+            url = _clean_web_url(raw_url)
+            if url:
+                seen_urls.add(url)
+            docs.append(
+                {
+                    "source": url,
+                    "page": title,
+                    "content": f"{title}\n{extract}",
+                }
+            )
+            wiki_added += 1
+        print(f"      -> Wikipedia API returned {wiki_added} result(s) for {wiki_query!r}")
+    except Exception as exc:
+        print(f"      -> Wikipedia API error: {exc}")
+
+    # 2. Try enabled ddgs web backends (keep yahoo last and filter ad links)
+    backends = ("startpage", "grokipedia", "brave", "duckduckgo", "mojeek", "yahoo")
+    try:
+        with DDGS(timeout=5) as ddgs:
             for backend in backends:
                 try:
                     results = list(
                         ddgs.text(
-                            state["question"],
+                            query,
                             max_results=4,
                             backend=backend,
                         )
@@ -203,21 +278,28 @@ def web_search(state: GraphState) -> dict:
                 for item in results:
                     title = (item.get("title") or "").strip()
                     body = (item.get("body") or "").strip()
+                    url = _clean_web_url(item.get("href", ""))
                     if not title and not body:
+                        continue
+                    if "/aclick" in url.lower() or url in seen_urls:
                         continue
                     candidate_docs.append(
                         {
-                            "source": _clean_web_url(item.get("href", "")),
+                            "source": url,
                             "page": title or "Web Result",
                             "content": f"{title or 'Web Result'}\n{body}".strip(),
                         }
                     )
 
                 if candidate_docs:
-                    docs = candidate_docs
-                    print(f"      -> Found {len(docs)} web result(s) via '{backend}'")
+                    preview = "; ".join(f"{d['page']} ({d['source']})" for d in candidate_docs[:3])
+                    print(
+                        f"      -> Found {len(candidate_docs)} web result(s) via '{backend}': "
+                        f"{preview}"
+                    )
+                    docs.extend(candidate_docs[:3])
                     break
-                print(f"      -> Backend '{backend}' returned 0 results")
+                print(f"      -> Backend '{backend}' returned 0 usable results")
     except Exception as exc:
         print(f"      -> Web search error (rate limit or network): {exc}")
 
