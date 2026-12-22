@@ -18,8 +18,7 @@ if not os.getenv("GOOGLE_API_KEY") and not os.getenv("GEMINI_API_KEY"):
     )
 
 CHROMA_DIR = Path("chroma_db")
-if not CHROMA_DIR.exists():
-    raise FileNotFoundError("No 'chroma_db' folder found. Run 'python ingest.py' first.")
+CHROMA_DIR.mkdir(parents=True, exist_ok=True)
 
 # 2. Load saved vector store and discover indexed PDF filenames
 embeddings = GoogleGenerativeAIEmbeddings(
