@@ -1054,7 +1054,7 @@
       } catch {
         indexedPdfs = [];
         renderPdfTray();
-        setMood("error", "Offline (port 8000)", "offline");
+        setMood("error", "Backend offline", "offline");
       }
     }
 
@@ -1405,10 +1405,10 @@
           ? "Live Web Matched!"
           : "PDF Matched!";
         const subLabel = isFallback
-          ? "DuckDuckGo fallback"
-          : src === "web"
-          ? "DuckDuckGo search"
-          : "ChromaDB vector match";
+  ? "Wikipedia & web fallback"
+  : src === "web"
+  ? "Wikipedia & web search"
+  : "ChromaDB vector match";
 
         portalObj.tag.textContent = revealLabel;
         const subEl = portalObj.frame.querySelector(".portal-sub");
