@@ -22,7 +22,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-zA-Z0-9-]+\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -61,7 +61,7 @@ async def upload_pdf(file: UploadFile = File(...)):
     if not content:
         raise HTTPException(status_code=400, detail="The uploaded file is empty.")
     if len(content) > MAX_FILE_BYTES:
-        raise HTTPException(status_code=400, detail="File too large. Keep PDFs under 20 MB.")
+        raise HTTPException(status_code=400, detail="File too large. Keep PDFs under 5 MB.")
 
     save_path = DATA_DIR / safe_name
 
