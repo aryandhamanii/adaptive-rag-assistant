@@ -181,24 +181,46 @@ def rewrite_query(state: GraphState) -> dict:
 def web_search(state: GraphState) -> dict:
     print(f"  [2] Searching the web for: {state['question']!r}")
     docs = []
+    backends = ("brave", "duckduckgo", "mojeek", "yahoo", "google", "wikipedia")
+
     try:
-        with DDGS(timeout=10) as ddgs:
-            results = ddgs.text(state["question"], max_results=4)
-        for item in results or []:
-            title = (item.get("title") or "").strip()
-            body = (item.get("body") or "").strip()
-            if not title and not body:
-                continue
-            docs.append(
-                {
-                    "source": _clean_web_url(item.get("href", "")),
-                    "page": title or "Web Result",
-                    "content": f"{title or 'Web Result'}\n{body}".strip(),
-                }
-            )
-        print(f"      -> Found {len(docs)} web result(s)")
+        with DDGS(timeout=6) as ddgs:
+            for backend in backends:
+                try:
+                    results = list(
+                        ddgs.text(
+                            state["question"],
+                            max_results=4,
+                            backend=backend,
+                        )
+                        or []
+                    )
+                except Exception as exc:
+                    print(f"      -> Backend '{backend}' error: {exc}")
+                    continue
+
+                candidate_docs = []
+                for item in results:
+                    title = (item.get("title") or "").strip()
+                    body = (item.get("body") or "").strip()
+                    if not title and not body:
+                        continue
+                    candidate_docs.append(
+                        {
+                            "source": _clean_web_url(item.get("href", "")),
+                            "page": title or "Web Result",
+                            "content": f"{title or 'Web Result'}\n{body}".strip(),
+                        }
+                    )
+
+                if candidate_docs:
+                    docs = candidate_docs
+                    print(f"      -> Found {len(docs)} web result(s) via '{backend}'")
+                    break
+                print(f"      -> Backend '{backend}' returned 0 results")
     except Exception as exc:
         print(f"      -> Web search error (rate limit or network): {exc}")
+
     return {"documents": docs, "source_type": "web"}
 
 
