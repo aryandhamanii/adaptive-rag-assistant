@@ -1,0 +1,2079 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Adaptive RAG — Unified 3D Chat</title>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #040711;
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --border: rgba(148, 163, 184, 0.2);
+      --cyan: #22d3ee;
+      --violet: #a78bfa;
+      --amber: #fbbf24;
+      --green: #34d399;
+      --red: #f87171;
+      --accent: #a78bfa;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    /* Calm perspective horizon backdrop (pure CSS, zero WebGL cost) */
+    .bg-stage {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+      perspective: 680px;
+      background:
+        radial-gradient(ellipse 65% 45% at 50% 10%, rgba(76, 29, 149, 0.24), transparent 70%),
+        radial-gradient(ellipse 55% 40% at 50% 92%, rgba(8, 145, 178, 0.16), transparent 75%),
+        #040711;
+    }
+
+    .bg-glow {
+      position: absolute;
+      inset: -10%;
+      background: radial-gradient(circle at 50% 42%, var(--accent), transparent 58%);
+      opacity: 0.08;
+      transition: background 0.8s ease, opacity 0.6s ease;
+    }
+
+    body[data-mood="thinking"] .bg-glow { --accent: #a78bfa; opacity: 0.14; }
+    body[data-mood="pdf"] .bg-glow      { --accent: #22d3ee; opacity: 0.11; }
+    body[data-mood="web"] .bg-glow      { --accent: #fbbf24; opacity: 0.11; }
+    body[data-mood="error"] .bg-glow    { --accent: #f87171; opacity: 0.12; }
+
+    .horizon-grid {
+      position: absolute;
+      left: -40%;
+      right: -40%;
+      bottom: -18%;
+      height: 62%;
+      background-image:
+        linear-gradient(to right, rgba(56, 189, 248, 0.11) 1px, transparent 1px),
+        linear-gradient(to top, rgba(56, 189, 248, 0.13) 1px, transparent 1px);
+      background-size: 56px 56px;
+      transform: rotateX(68deg);
+      transform-origin: center bottom;
+      mask-image: linear-gradient(to top, rgba(0,0,0,0.85) 12%, transparent 92%);
+      -webkit-mask-image: linear-gradient(to top, rgba(0,0,0,0.85) 12%, transparent 92%);
+      animation: gridDrift 14s linear infinite;
+    }
+
+    @keyframes gridDrift {
+      from { background-position: 0 0; }
+      to   { background-position: 0 56px; }
+    }
+
+    /* Main shell */
+    .shell {
+      position: relative;
+      z-index: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 14px 16px 16px;
+      gap: 10px;
+    }
+
+    /* Top bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 16px;
+      background: rgba(10, 16, 32, 0.72);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      position: relative;
+      z-index: 20;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .mini-cube-wrap {
+      width: 22px;
+      height: 22px;
+      perspective: 120px;
+      flex-shrink: 0;
+    }
+    .mini-cube {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      transform-style: preserve-3d;
+      animation: miniSpin 7s linear infinite;
+    }
+    .mini-cube i {
+      position: absolute;
+      inset: 3px;
+      border: 1.5px solid var(--cyan);
+      background: rgba(34, 211, 238, 0.14);
+      border-radius: 3px;
+    }
+    .mini-cube i:nth-child(1) { transform: rotateY(0deg) translateZ(8px); }
+    .mini-cube i:nth-child(2) { transform: rotateY(90deg) translateZ(8px); border-color: var(--violet); }
+    .mini-cube i:nth-child(3) { transform: rotateY(180deg) translateZ(8px); border-color: var(--amber); }
+    .mini-cube i:nth-child(4) { transform: rotateY(270deg) translateZ(8px); }
+
+    @keyframes miniSpin {
+      from { transform: rotateX(18deg) rotateY(0deg); }
+      to   { transform: rotateX(18deg) rotateY(360deg); }
+    }
+
+    .brand h1 {
+      font-size: 0.98rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: #cbd5e1;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      white-space: nowrap;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .status-dot.online   { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .status-dot.thinking { background: var(--violet); box-shadow: 0 0 10px var(--violet); animation: pulse 0.9s infinite; }
+    .status-dot.pdf      { background: var(--cyan); box-shadow: 0 0 9px var(--cyan); }
+    .status-dot.web      { background: var(--amber); box-shadow: 0 0 9px var(--amber); }
+    .status-dot.offline  { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50%      { transform: scale(1.45); opacity: 0.55; }
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border-radius: 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 7px 12px;
+      border: 1px solid transparent;
+      transition: transform 0.14s ease, background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+    }
+    button:active:not(:disabled) { transform: scale(0.96); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-ghost {
+      background: rgba(15, 23, 42, 0.72);
+      color: #dbeafe;
+      border-color: var(--border);
+    }
+    .btn-ghost:hover:not(:disabled) {
+      background: rgba(30, 41, 59, 0.92);
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb, #0891b2);
+      color: #fff;
+      box-shadow: 0 4px 18px rgba(8, 145, 178, 0.35);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, #3b82f6, #06b6d4);
+    }
+
+    /* PDF library dropdown */
+    .pdf-tray {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      width: min(360px, 92vw);
+      background: rgba(9, 14, 28, 0.96);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      border-radius: 14px;
+      padding: 12px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.6);
+      transform-origin: top right;
+      transform: perspective(700px) rotateX(-16deg) scale(0.96);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .pdf-tray.open {
+      transform: perspective(700px) rotateX(0deg) scale(1);
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .tray-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .pdf-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+    .pdf-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: rgba(34, 211, 238, 0.08);
+      border: 1px solid rgba(34, 211, 238, 0.25);
+      color: #e0f2fe;
+      font-size: 0.8rem;
+    }
+    .pdf-chip span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .chip-del {
+      background: transparent;
+      color: #bae6fd;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 0.95rem;
+      line-height: 1.2;
+    }
+    .chip-del:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.32);
+      color: #fecaca;
+    }
+    .empty-pdfs {
+      font-size: 0.8rem;
+      color: var(--muted);
+      padding: 8px 4px;
+      text-align: center;
+    }
+
+    /* Toast */
+    #toast {
+      position: fixed;
+      top: 74px;
+      left: 50%;
+      transform: translate(-50%, -14px) scale(0.96);
+      z-index: 40;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 0.79rem;
+      font-weight: 500;
+      background: rgba(12, 20, 38, 0.94);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      color: #e0f2fe;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.22s ease, opacity 0.2s ease;
+    }
+    #toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    #toast.error { border-color: rgba(248, 113, 113, 0.55); color: #fecaca; }
+
+    /* Spatial 3D Chat Stream */
+    .chat-viewport {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 8px 6px 24px;
+      perspective: 1400px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
+    }
+
+    /* Single unified welcome stage (no split option buttons) */
+    .welcome {
+      margin: auto 0;
+      align-self: center;
+      width: min(640px, 100%);
+      padding: 18px;
+      border-radius: 22px;
+      background: linear-gradient(155deg, rgba(14, 22, 44, 0.86), rgba(7, 11, 24, 0.92));
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      text-align: center;
+      animation: welcomeFloat 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes welcomeFloat {
+      from { opacity: 0; transform: perspective(1000px) translateZ(-70px) rotateX(16deg); }
+      to   { opacity: 1; transform: perspective(1000px) translateZ(0) rotateX(0deg); }
+    }
+    .welcome h2 {
+      font-size: 1.2rem;
+      font-weight: 700;
+      background: linear-gradient(90deg, #67e8f9, #c4b5fd, #fde68a);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .welcome p {
+      font-size: 0.86rem;
+      color: #cbd5e1;
+      line-height: 1.5;
+      max-width: 500px;
+      margin: 0 auto;
+    }
+    .welcome .portal-frame {
+      height: 235px;
+      border-color: rgba(148, 163, 184, 0.32);
+      box-shadow: inset 0 0 40px rgba(15, 23, 42, 0.65), 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    /* User message slab */
+    .user-row {
+      display: flex;
+      justify-content: flex-end;
+      perspective: 1100px;
+    }
+    .user-slab {
+      max-width: 78%;
+      padding: 11px 16px;
+      border-radius: 16px 16px 4px 16px;
+      background: linear-gradient(135deg, #2563eb, #4f46e5);
+      color: #fff;
+      font-size: 0.92rem;
+      line-height: 1.48;
+      word-break: break-word;
+      white-space: pre-wrap;
+      box-shadow: 0 12px 30px rgba(37, 99, 235, 0.32), inset 0 1px 0 rgba(255,255,255,0.22);
+      transform-origin: right bottom;
+      animation: userLaunch 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes userLaunch {
+      from { opacity: 0; transform: translateY(46px) translateZ(-70px) rotateX(26deg) scale(0.92); }
+      to   { opacity: 1; transform: translateY(0) translateZ(0) rotateX(0deg) scale(1); }
+    }
+
+    /* Inline 3D portal (shared styling for welcome, live chat turn, and replay) */
+    .portal-shell {
+      width: min(620px, 100%);
+      align-self: flex-start;
+      height: 0;
+      opacity: 0;
+      overflow: hidden;
+      transform-origin: top center;
+      transform: perspective(1000px) rotateX(-38deg) translateZ(-36px);
+      transition:
+        height 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 0.32s ease,
+        transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .portal-shell.open {
+      height: 252px;
+      opacity: 1;
+      transform: perspective(1000px) rotateX(0deg) translateZ(0);
+    }
+    .portal-shell.closing {
+      height: 0;
+      opacity: 0;
+      transform: perspective(1000px) rotateX(26deg) translateZ(-30px);
+    }
+
+    .portal-frame {
+      position: relative;
+      width: 100%;
+      height: 252px;
+      border-radius: 18px;
+      overflow: hidden;
+      touch-action: none;
+      background:
+        radial-gradient(circle at 50% 48%, rgba(30, 58, 138, 0.34), rgba(4, 7, 17, 0.96) 78%);
+      border: 1px solid rgba(167, 139, 250, 0.48);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 28px rgba(124, 58, 237, 0.22);
+      transition: border-color 0.35s ease, box-shadow 0.35s ease;
+    }
+    .portal-frame[data-phase="pdf"] {
+      border-color: rgba(34, 211, 238, 0.65);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 34px rgba(34, 211, 238, 0.28);
+    }
+    .portal-frame[data-phase="web"],
+    .portal-frame[data-phase="fallback"] {
+      border-color: rgba(251, 191, 36, 0.65);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 34px rgba(251, 191, 36, 0.26);
+    }
+    .portal-frame[data-phase="error"] {
+      border-color: rgba(248, 113, 113, 0.7);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 32px rgba(248, 113, 113, 0.28);
+    }
+
+    .portal-canvas-slot {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .portal-canvas-slot canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      cursor: grab;
+    }
+    .portal-canvas-slot canvas:active { cursor: grabbing; }
+
+    /* Pure-CSS 3D fallback if WebGL/CDN fails */
+    .css3d-fallback {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      perspective: 520px;
+    }
+    .portal-frame.no-webgl .css3d-fallback { display: flex; }
+
+    .css-gyro {
+      width: 112px;
+      height: 112px;
+      position: relative;
+      transform-style: preserve-3d;
+      animation: gyroSpin 3.4s linear infinite;
+    }
+    .css-gyro span {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 2px solid var(--violet);
+      box-shadow: 0 0 18px currentColor;
+    }
+    .css-gyro span:nth-child(2) { transform: rotateY(60deg); border-color: var(--cyan); }
+    .css-gyro span:nth-child(3) { transform: rotateY(120deg); border-color: var(--amber); }
+    .css-gyro span:nth-child(4) { transform: rotateX(75deg); border-color: var(--cyan); }
+    @keyframes gyroSpin {
+      from { transform: rotateX(22deg) rotateY(0deg); }
+      to   { transform: rotateX(22deg) rotateY(360deg); }
+    }
+
+    /* Portal HUD overlays */
+    .portal-hud-top {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .portal-tag {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(4, 7, 17, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f8fafc;
+    }
+    .portal-timer {
+      font-size: 0.72rem;
+      font-variant-numeric: tabular-nums;
+      color: #cbd5e1;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(4, 7, 17, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .portal-hud-bottom {
+      position: absolute;
+      bottom: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 2;
+      font-size: 0.72rem;
+      color: rgba(203, 213, 225, 0.8);
+    }
+
+    .legend-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+
+    /* Two-sided 3D answer card */
+    .ai-row {
+      display: flex;
+      justify-content: flex-start;
+      perspective: 1400px;
+    }
+    .card-tilt {
+      width: min(690px, 95%);
+      transform-style: preserve-3d;
+      transition: transform 0.2s ease-out;
+      will-change: transform;
+    }
+    .ai-card {
+      transform-origin: center top;
+      transform-style: preserve-3d;
+      animation: cardFlipIn 0.68s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes cardFlipIn {
+      0% {
+        opacity: 0;
+        transform: rotateX(-64deg) translateY(18px) translateZ(-90px) scale(0.94);
+      }
+      100% {
+        opacity: 1;
+        transform: rotateX(0deg) translateY(0) translateZ(0) scale(1);
+      }
+    }
+
+    .card-inner {
+      display: grid;
+      transform-style: preserve-3d;
+      transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .ai-card.flipped .card-inner {
+      transform: rotateY(180deg);
+    }
+
+    .card-face {
+      grid-area: 1 / 1;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      border-radius: 18px;
+      padding: 14px 16px;
+      background: linear-gradient(155deg, rgba(16, 25, 48, 0.96), rgba(8, 13, 28, 0.97));
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+      overflow: hidden;
+    }
+    .card-front {
+      transform: rotateY(0deg) translateZ(1px);
+      pointer-events: auto;
+    }
+    .card-back {
+      transform: rotateY(180deg) translateZ(1px);
+      pointer-events: none;
+      background: linear-gradient(155deg, rgba(12, 22, 46, 0.98), rgba(6, 10, 22, 0.98));
+    }
+    .ai-card.flipped .card-front { pointer-events: none; }
+    .ai-card.flipped .card-back  { pointer-events: auto; }
+
+    .ai-card[data-kind="pdf"] .card-face { border-color: rgba(34, 211, 238, 0.34); }
+    .ai-card[data-kind="web"] .card-face,
+    .ai-card[data-kind="fallback"] .card-face { border-color: rgba(251, 191, 36, 0.34); }
+    .ai-card[data-kind="error"] .card-face {
+      border-color: rgba(248, 113, 113, 0.5);
+      background: linear-gradient(155deg, rgba(69, 10, 10, 0.9), rgba(28, 9, 14, 0.95));
+    }
+
+    .card-face::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(
+        340px circle at var(--mx, 50%) var(--my, 20%),
+        rgba(148, 197, 255, 0.09),
+        transparent 60%
+      );
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    .card-tilt:hover .card-face::before { opacity: 1; }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.69rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(34, 211, 238, 0.14);
+      border: 1px solid rgba(34, 211, 238, 0.38);
+      color: var(--cyan);
+    }
+    .badge.web {
+      background: rgba(251, 191, 36, 0.13);
+      border-color: rgba(251, 191, 36, 0.42);
+      color: var(--amber);
+    }
+    .badge.err {
+      background: rgba(248, 113, 113, 0.16);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #fecaca;
+    }
+
+    .card-tools { display: flex; align-items: center; gap: 6px; }
+    .mini-btn {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(30, 41, 59, 0.85);
+      color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+    }
+    .mini-btn:hover {
+      background: rgba(51, 65, 85, 0.95);
+      color: #fff;
+      border-color: rgba(56, 189, 248, 0.5);
+    }
+
+    .answer-body {
+      font-size: 0.91rem;
+      line-height: 1.56;
+      color: #e2e8f0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .answer-body strong { color: #f8fafc; font-weight: 650; }
+    .answer-body code {
+      background: rgba(30, 41, 59, 0.95);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 0.83rem;
+      color: #7dd3fc;
+    }
+    .answer-body a {
+      color: #60a5fa;
+      text-decoration: none;
+      border-bottom: 1px dotted rgba(96, 165, 250, 0.5);
+    }
+    .answer-body a:hover { color: #93c5fd; border-bottom-style: solid; }
+
+    .replay-slot {
+      height: 0;
+      opacity: 0;
+      overflow: hidden;
+      border-radius: 14px;
+      transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+    }
+    .replay-slot.open { height: 185px; opacity: 1; }
+    .replay-slot .portal-frame { height: 185px; border-radius: 14px; }
+
+    .verify-box {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      font-size: 0.82rem;
+      line-height: 1.48;
+      color: #d1fae5;
+    }
+    .verify-box.warn {
+      border-color: rgba(251, 191, 36, 0.45);
+      color: #fef3c7;
+    }
+    .sources-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+    .source-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 10px;
+      font-size: 0.77rem;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      color: #e2e8f0;
+      text-decoration: none;
+      max-width: 100%;
+    }
+    a.source-pill:hover {
+      border-color: var(--cyan);
+      color: #fff;
+      background: rgba(14, 116, 144, 0.28);
+    }
+
+    .system-pill-card {
+      align-self: flex-start;
+      padding: 9px 14px;
+      border-radius: 12px;
+      background: rgba(14, 116, 144, 0.16);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      color: #cffafe;
+      font-size: 0.83rem;
+      animation: cardFlipIn 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Single bottom input dock */
+    .dock {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 18px;
+      background: rgba(10, 16, 32, 0.84);
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+    }
+    .dock input[type="text"] {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      color: #f8fafc;
+      font-size: 0.94rem;
+      padding: 8px 6px;
+      outline: none;
+    }
+    .dock input[type="text"]::placeholder { color: #64748b; }
+
+    .upload-icon-btn {
+      padding: 8px 11px;
+      border-radius: 12px;
+      background: rgba(30, 41, 59, 0.82);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      font-size: 0.82rem;
+      white-space: nowrap;
+    }
+    .upload-icon-btn:hover:not(:disabled) {
+      border-color: var(--cyan);
+      color: #fff;
+    }
+    .send-btn { padding: 9px 18px; border-radius: 12px; }
+
+    @media (max-width: 640px) {
+      .shell { padding: 10px 10px 12px; }
+      .brand h1 { font-size: 0.9rem; }
+      .status-pill { display: none; }
+      .welcome { padding: 14px; }
+      .welcome .portal-frame { height: 205px; }
+      .portal-shell.open, .portal-frame { height: 220px; }
+      .user-slab { max-width: 90%; }
+      .card-tilt { width: 100%; }
+      .upload-icon-btn span { display: none; }
+    }
+  </style>
+</head>
+<body data-mood="idle">
+  <div class="bg-stage" aria-hidden="true">
+    <div class="bg-glow"></div>
+    <div class="horizon-grid"></div>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="mini-cube-wrap" aria-hidden="true">
+          <div class="mini-cube"><i></i><i></i><i></i><i></i></div>
+        </div>
+        <h1>Adaptive RAG</h1>
+        <span class="status-pill">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="status-text">Connecting...</span>
+        </span>
+      </div>
+
+      <div class="top-actions">
+        <button id="pdf-tray-btn" class="btn-ghost" type="button">PDFs (0)</button>
+      </div>
+
+      <div class="pdf-tray" id="pdf-tray">
+        <div class="tray-head">
+          <span>Indexed in ChromaDB</span>
+          <span>Max 5 MB</span>
+        </div>
+        <div class="pdf-list" id="pdf-list"></div>
+        <button id="tray-upload-btn" class="btn-primary" type="button">+ Upload PDF</button>
+      </div>
+    </header>
+
+    <main class="chat-viewport" id="chat-viewport" aria-label="Unified 3D chat stream">
+      <section class="welcome" id="welcome-card">
+        <h2>Ask anything — routed automatically in 3D</h2>
+        <div class="portal-frame" id="welcome-frame" data-phase="unified">
+          <div class="portal-canvas-slot" id="welcome-slot"></div>
+          <div class="css3d-fallback">
+            <div class="css-gyro"><span></span><span></span><span></span><span></span></div>
+          </div>
+          <div class="portal-hud-top">
+            <div class="portal-tag">PDF • Router • Web</div>
+          </div>
+          <div class="portal-hud-bottom">
+            <span>Drag to rotate</span>
+            <span>
+              <i class="legend-dot" style="background:#22d3ee"></i>PDF
+              &nbsp;
+              <i class="legend-dot" style="background:#a78bfa"></i>Router
+              &nbsp;
+              <i class="legend-dot" style="background:#fbbf24"></i>Web
+            </span>
+          </div>
+        </div>
+        <p>Type one question below. It checks your PDFs, searches the web, and handles fallback automatically inside the chat—then flip any card to inspect sources.</p>
+      </section>
+    </main>
+
+    <form class="dock" id="ask-form">
+      <input type="file" id="pdf-input" accept=".pdf,application/pdf" hidden />
+      <button id="upload-btn" class="upload-icon-btn" type="button" title="Upload PDF (max 5 MB)">
+        + <span>PDF</span>
+      </button>
+      <input type="text" id="question-input" placeholder="Ask anything about your PDF or the web..." autocomplete="off" />
+      <button id="ask-btn" class="btn-primary send-btn" type="submit">Ask</button>
+    </form>
+  </div>
+
+  <!-- Offscreen parking slot for our single shared WebGL canvas -->
+  <div id="canvas-park" hidden>
+    <canvas id="shared-3d-canvas"></canvas>
+  </div>
+
+  <!-- Core UI + FastAPI + In-Chat 3D Choreography -->
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+    const MAX_PDF_BYTES = 5 * 1024 * 1024;
+
+    const bodyEl = document.body;
+    const statusDot = document.getElementById("status-dot");
+    const statusText = document.getElementById("status-text");
+    const pdfTrayBtn = document.getElementById("pdf-tray-btn");
+    const pdfTray = document.getElementById("pdf-tray");
+    const pdfList = document.getElementById("pdf-list");
+    const trayUploadBtn = document.getElementById("tray-upload-btn");
+    const uploadBtn = document.getElementById("upload-btn");
+    const pdfInput = document.getElementById("pdf-input");
+    const toastEl = document.getElementById("toast");
+    const chatViewport = document.getElementById("chat-viewport");
+    const welcomeCard = document.getElementById("welcome-card");
+    const initWelcomeSlot = document.getElementById("welcome-slot");
+    const askForm = document.getElementById("ask-form");
+    const questionInput = document.getElementById("question-input");
+    const askBtn = document.getElementById("ask-btn");
+
+    let toastTimer = null;
+    let activePortalToken = 0;
+    let activeCloseReplay = null;
+    let indexedPdfs = [];
+
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function setMood(mood, label, dotClass) {
+      bodyEl.dataset.mood = mood;
+      statusDot.className = "status-dot " + dotClass;
+      statusText.textContent = label;
+    }
+
+    function showToast(text, isError = false, ms = 4200) {
+      clearTimeout(toastTimer);
+      toastEl.textContent = text;
+      toastEl.className = isError ? "show error" : "show";
+      if (ms > 0) {
+        toastTimer = setTimeout(() => { toastEl.className = ""; }, ms);
+      }
+    }
+
+    function scrollBottom(smooth = true) {
+      chatViewport.scrollTo({
+        top: chatViewport.scrollHeight,
+        behavior: smooth ? "smooth" : "auto",
+      });
+    }
+
+    function dismissWelcome() {
+      if (!welcomeCard || !welcomeCard.isConnected) return;
+      if (welcomeSlot) window.ragChat3D?.unmount(welcomeSlot);
+      welcomeCard.remove();
+    }
+
+    function formatAnswer(rawText) {
+      const escaped = String(rawText)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+      return escaped
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(
+          /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+          '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+        );
+    }
+
+    function renderPdfTray() {
+      pdfTrayBtn.textContent = `PDFs (${indexedPdfs.length})`;
+      pdfList.innerHTML = "";
+      if (indexedPdfs.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-pdfs";
+        empty.textContent = "No PDFs indexed yet. Upload one to search locally.";
+        pdfList.appendChild(empty);
+        return;
+      }
+
+      indexedPdfs.forEach((name) => {
+        const chip = document.createElement("div");
+        chip.className = "pdf-chip";
+
+        const label = document.createElement("span");
+        label.textContent = name;
+        label.title = name;
+        chip.appendChild(label);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "chip-del";
+        delBtn.textContent = "×";
+        delBtn.title = `Remove ${name} from index`;
+        delBtn.addEventListener("click", () => deletePdf(name, delBtn));
+        chip.appendChild(delBtn);
+
+        pdfList.appendChild(chip);
+      });
+    }
+
+    pdfTrayBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      pdfTray.classList.toggle("open");
+    });
+    document.addEventListener("click", (e) => {
+      if (!pdfTray.contains(e.target) && e.target !== pdfTrayBtn) {
+        pdfTray.classList.remove("open");
+      }
+    });
+
+    async function loadHealth() {
+      try {
+        const res = await fetch(`${API_BASE}/health`);
+        if (!res.ok) throw new Error("Server error");
+        const data = await res.json();
+        indexedPdfs = Array.isArray(data.indexed_pdfs) ? data.indexed_pdfs : [];
+        renderPdfTray();
+        setMood("idle", "Ready", "online");
+      } catch {
+        indexedPdfs = [];
+        renderPdfTray();
+        setMood("error", "Offline (port 8000)", "offline");
+      }
+    }
+
+    async function deletePdf(filename, btn) {
+      const ok = window.confirm(
+        `Remove "${filename}" from ChromaDB?\n(Any original file inside data/ stays untouched.)`
+      );
+      if (!ok) return;
+
+      btn.disabled = true;
+      showToast(`Removing ${filename}...`, false, 0);
+      try {
+        const res = await fetch(`${API_BASE}/pdfs/${encodeURIComponent(filename)}`, {
+          method: "DELETE",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Delete failed.");
+        indexedPdfs = Array.isArray(data.indexed_pdfs) ? data.indexed_pdfs : [];
+        renderPdfTray();
+        showToast(`Removed ${data.filename} (${data.chunks_removed} chunks cleared).`);
+      } catch (err) {
+        showToast("Error: " + err.message, true);
+        btn.disabled = false;
+      }
+    }
+
+    function createPortalFrame(labelText, showHint = true) {
+      const frame = document.createElement("div");
+      frame.className = "portal-frame";
+      frame.dataset.phase = "thinking";
+
+      const slot = document.createElement("div");
+      slot.className = "portal-canvas-slot";
+      frame.appendChild(slot);
+
+      const cssFallback = document.createElement("div");
+      cssFallback.className = "css3d-fallback";
+      cssFallback.innerHTML = '<div class="css-gyro"><span></span><span></span><span></span><span></span></div>';
+      frame.appendChild(cssFallback);
+
+      const hudTop = document.createElement("div");
+      hudTop.className = "portal-hud-top";
+      const tag = document.createElement("div");
+      tag.className = "portal-tag";
+      tag.textContent = labelText;
+      const timer = document.createElement("div");
+      timer.className = "portal-timer";
+      timer.textContent = "0.0s";
+      hudTop.append(tag, timer);
+      frame.appendChild(hudTop);
+
+      if (showHint) {
+        const hudBot = document.createElement("div");
+        hudBot.className = "portal-hud-bottom";
+        hudBot.innerHTML = "<span>Drag inside to rotate 3D</span><span class='portal-sub'>Scanning PDF & Web</span>";
+        frame.appendChild(hudBot);
+      }
+
+      return { frame, slot, tag, timer };
+    }
+
+    function attachPortal3D(portalObj, phase) {
+      portalObj.frame.dataset.phase = phase;
+      const ok = window.ragChat3D?.mount(portalObj.slot, phase) ?? false;
+      portalObj.frame.classList.toggle("no-webgl", !ok);
+    }
+
+    function addUserSlab(text) {
+      dismissWelcome();
+      const row = document.createElement("div");
+      row.className = "user-row";
+      const slab = document.createElement("div");
+      slab.className = "user-slab";
+      slab.textContent = text;
+      row.appendChild(slab);
+      chatViewport.appendChild(row);
+      scrollBottom();
+    }
+
+    function bindTilt(tiltEl) {
+      if (!window.matchMedia("(hover: hover)").matches) return;
+      tiltEl.addEventListener("pointermove", (e) => {
+        const rect = tiltEl.getBoundingClientRect();
+        const px = (e.clientX - rect.left) / rect.width;
+        const py = (e.clientY - rect.top) / rect.height;
+        const ry = (px - 0.5) * 7.5;
+        const rx = (0.5 - py) * 6.5;
+        tiltEl.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+        tiltEl.querySelectorAll(".card-face").forEach((face) => {
+          face.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
+          face.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
+        });
+      });
+      tiltEl.addEventListener("pointerleave", () => {
+        tiltEl.style.transform = "rotateX(0deg) rotateY(0deg)";
+      });
+    }
+
+    function addAiCard(data) {
+      const sourceType = (data.source_type || "unknown").toUpperCase();
+      const route = data.route || "n/a";
+      const isFallback = sourceType === "WEB" && route === "vectorstore";
+      const kind = isFallback ? "fallback" : sourceType === "WEB" ? "web" : "pdf";
+
+      const row = document.createElement("div");
+      row.className = "ai-row";
+
+      const tilt = document.createElement("div");
+      tilt.className = "card-tilt";
+
+      const card = document.createElement("div");
+      card.className = "ai-card";
+      card.dataset.kind = kind;
+
+      const inner = document.createElement("div");
+      inner.className = "card-inner";
+
+      // Front face
+      const front = document.createElement("div");
+      front.className = "card-face card-front";
+
+      const head = document.createElement("div");
+      head.className = "card-head";
+
+      const badge = document.createElement("span");
+      badge.className = "badge" + (sourceType === "WEB" ? " web" : "");
+      badge.textContent = isFallback ? "PDF Miss → Web" : `${sourceType} • ${route}`;
+      head.appendChild(badge);
+
+      const tools = document.createElement("div");
+      tools.className = "card-tools";
+
+      const replayBtn = document.createElement("button");
+      replayBtn.type = "button";
+      replayBtn.className = "mini-btn";
+      replayBtn.textContent = "▶ 3D";
+      replayBtn.title = "Replay 3D routing animation inside this card";
+
+      const flipBtn = document.createElement("button");
+      flipBtn.type = "button";
+      flipBtn.className = "mini-btn";
+      flipBtn.textContent = "↻ Sources";
+      flipBtn.title = "Flip card 180° in 3D to see sources & check";
+
+      tools.append(replayBtn, flipBtn);
+      head.appendChild(tools);
+      front.appendChild(head);
+
+      const body = document.createElement("div");
+      body.className = "answer-body";
+      body.innerHTML = formatAnswer(data.answer || "No answer returned.");
+      front.appendChild(body);
+
+      const replaySlot = document.createElement("div");
+      replaySlot.className = "replay-slot";
+      front.appendChild(replaySlot);
+
+      // Back face (180° flip)
+      const back = document.createElement("div");
+      back.className = "card-face card-back";
+
+      const bHead = document.createElement("div");
+      bHead.className = "card-head";
+      const bTitle = document.createElement("span");
+      bTitle.className = "badge" + (sourceType === "WEB" ? " web" : "");
+      bTitle.textContent = "Verification & Sources";
+      const unflipBtn = document.createElement("button");
+      unflipBtn.type = "button";
+      unflipBtn.className = "mini-btn";
+      unflipBtn.textContent = "↻ Answer";
+      bHead.append(bTitle, unflipBtn);
+      back.appendChild(bHead);
+
+      if (data.grounding_status) {
+        const vBox = document.createElement("div");
+        const isWarn = /grounded=False|answers_question=False/i.test(data.grounding_status);
+        vBox.className = "verify-box" + (isWarn ? " warn" : "");
+        vBox.textContent = data.grounding_status;
+        back.appendChild(vBox);
+      }
+
+      const sourcesGrid = document.createElement("div");
+      sourcesGrid.className = "sources-grid";
+      if (Array.isArray(data.sources) && data.sources.length > 0) {
+        data.sources.forEach((s) => {
+          if (sourceType === "WEB" && typeof s.source === "string" && /^https?:\/\//.test(s.source)) {
+            const a = document.createElement("a");
+            a.className = "source-pill";
+            a.href = s.source;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = "↗ " + (s.page || s.source);
+            sourcesGrid.appendChild(a);
+          } else if (sourceType === "WEB") {
+            const sp = document.createElement("span");
+            sp.className = "source-pill";
+            sp.textContent = s.page || "Web Result";
+            sourcesGrid.appendChild(sp);
+          } else {
+            const sp = document.createElement("span");
+            sp.className = "source-pill";
+            sp.textContent = `📄 ${s.source} (p. ${s.page})`;
+            sourcesGrid.appendChild(sp);
+          }
+        });
+      } else {
+        const none = document.createElement("span");
+        none.className = "source-pill";
+        none.textContent = "No external sources attached";
+        sourcesGrid.appendChild(none);
+      }
+      back.appendChild(sourcesGrid);
+
+      inner.append(front, back);
+      card.appendChild(inner);
+      tilt.appendChild(card);
+      row.appendChild(tilt);
+      chatViewport.appendChild(row);
+      bindTilt(tilt);
+      scrollBottom();
+
+      flipBtn.addEventListener("click", () => card.classList.add("flipped"));
+      unflipBtn.addEventListener("click", () => card.classList.remove("flipped"));
+
+      // Inline 3D replay toggle inside card
+      let replayOpen = false;
+      replayBtn.addEventListener("click", async () => {
+        const wasOpen = replayOpen;
+        if (activeCloseReplay) activeCloseReplay();
+        if (wasOpen) return;
+
+        const myToken = ++activePortalToken;
+        replayOpen = true;
+        replayBtn.textContent = "■ Stop";
+        const label =
+          kind === "fallback" ? "PDF Miss → Web Morph" : kind === "web" ? "Live Web Route" : "ChromaDB PDF Match";
+        const pObj = createPortalFrame(label, false);
+        replaySlot.innerHTML = "";
+        replaySlot.appendChild(pObj.frame);
+        replaySlot.classList.add("open");
+        attachPortal3D(pObj, kind);
+
+        activeCloseReplay = () => {
+          replayOpen = false;
+          window.ragChat3D?.unmount(pObj.slot);
+          replaySlot.classList.remove("open");
+          replaySlot.innerHTML = "";
+          replayBtn.textContent = "▶ 3D";
+          activeCloseReplay = null;
+        };
+
+        await sleep(kind === "fallback" ? 2100 : 1700);
+        if (myToken === activePortalToken && replayOpen && activeCloseReplay) {
+          activeCloseReplay();
+        }
+      });
+    }
+
+    function addErrorCard(message) {
+      const row = document.createElement("div");
+      row.className = "ai-row";
+      const tilt = document.createElement("div");
+      tilt.className = "card-tilt";
+      const card = document.createElement("div");
+      card.className = "ai-card";
+      card.dataset.kind = "error";
+      const inner = document.createElement("div");
+      inner.className = "card-inner";
+      const face = document.createElement("div");
+      face.className = "card-face card-front";
+      face.innerHTML = `<div class="card-head"><span class="badge err">Error</span></div>`;
+      const body = document.createElement("div");
+      body.className = "answer-body";
+      body.textContent = message;
+      face.appendChild(body);
+      inner.appendChild(face);
+      card.appendChild(inner);
+      tilt.appendChild(card);
+      row.appendChild(tilt);
+      chatViewport.appendChild(row);
+      scrollBottom();
+    }
+
+    function addSystemNote(text) {
+      dismissWelcome();
+      const div = document.createElement("div");
+      div.className = "system-pill-card";
+      div.textContent = text;
+      chatViewport.appendChild(div);
+      scrollBottom();
+    }
+
+    async function runQuestion(question) {
+      const trimmed = question.trim();
+      if (!trimmed || askBtn.disabled) return;
+      if (activeCloseReplay) activeCloseReplay();
+
+      const myToken = ++activePortalToken;
+      askBtn.disabled = true;
+      askBtn.textContent = "...";
+      questionInput.value = "";
+
+      addUserSlab(trimmed);
+      setMood("thinking", "Routing in 3D...", "thinking");
+
+      // Unfold the unified 3D machine right inside the chat turn
+      const shell = document.createElement("div");
+      shell.className = "portal-shell";
+      const portalObj = createPortalFrame("Routing Question...", true);
+      shell.appendChild(portalObj.frame);
+      chatViewport.appendChild(shell);
+
+      requestAnimationFrame(() => {
+        shell.classList.add("open");
+        attachPortal3D(portalObj, "thinking");
+        scrollBottom();
+      });
+
+      const startMs = performance.now();
+      const timerId = setInterval(() => {
+        portalObj.timer.textContent = ((performance.now() - startMs) / 1000).toFixed(1) + "s";
+      }, 100);
+
+      try {
+        const res = await fetch(`${API_BASE}/ask`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: trimmed }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Request failed.");
+
+        if (myToken !== activePortalToken) return;
+        clearInterval(timerId);
+
+        const src = (data.source_type || "").toLowerCase();
+        const isFallback = src === "web" && data.route === "vectorstore";
+        const revealKind = isFallback ? "fallback" : src === "web" ? "web" : "pdf";
+        const revealLabel = isFallback
+          ? "PDF Miss → Switching to Web!"
+          : src === "web"
+          ? "Live Web Matched!"
+          : "PDF Matched!";
+        const subLabel = isFallback
+          ? "DuckDuckGo fallback"
+          : src === "web"
+          ? "DuckDuckGo search"
+          : "ChromaDB vector match";
+
+        portalObj.tag.textContent = revealLabel;
+        const subEl = portalObj.frame.querySelector(".portal-sub");
+        if (subEl) subEl.textContent = subLabel;
+        portalObj.frame.dataset.phase = revealKind;
+        window.ragChat3D?.setPhase(revealKind);
+        setMood(
+          src === "web" ? "web" : "pdf",
+          isFallback ? "Web Fallback" : src === "web" ? "Web Answer" : "PDF Answer",
+          src === "web" ? "web" : "pdf"
+        );
+
+        await sleep(isFallback ? 1550 : 1050);
+        if (myToken !== activePortalToken) return;
+
+        shell.classList.add("closing");
+        await sleep(360);
+        if (myToken !== activePortalToken) return;
+        window.ragChat3D?.unmount(portalObj.slot);
+        shell.remove();
+
+        addAiCard(data);
+      } catch (err) {
+        if (myToken !== activePortalToken) return;
+        clearInterval(timerId);
+        portalObj.tag.textContent = "Route Interrupted";
+        portalObj.frame.dataset.phase = "error";
+        window.ragChat3D?.setPhase("error");
+        setMood("error", "Request Error", "offline");
+
+        await sleep(750);
+        if (myToken !== activePortalToken) return;
+        shell.classList.add("closing");
+        await sleep(320);
+        window.ragChat3D?.unmount(portalObj.slot);
+        shell.remove();
+        addErrorCard("Error: " + err.message);
+      } finally {
+        clearInterval(timerId);
+        askBtn.disabled = false;
+        askBtn.textContent = "Ask";
+      }
+    }
+
+    async function handleUpload(file) {
+      if (!file) return;
+      pdfTray.classList.remove("open");
+      if (!file.name.toLowerCase().endsWith(".pdf")) {
+        showToast("Please pick a .pdf file.", true);
+        return;
+      }
+      if (file.size > MAX_PDF_BYTES) {
+        showToast("PDF must be 5 MB or smaller.", true);
+        return;
+      }
+
+      if (activeCloseReplay) activeCloseReplay();
+      dismissWelcome();
+      const myToken = ++activePortalToken;
+      uploadBtn.disabled = true;
+      trayUploadBtn.disabled = true;
+      setMood("thinking", "Indexing PDF...", "thinking");
+
+      const shell = document.createElement("div");
+      shell.className = "portal-shell";
+      const portalObj = createPortalFrame(`Indexing ${file.name}...`, true);
+      shell.appendChild(portalObj.frame);
+      chatViewport.appendChild(shell);
+      requestAnimationFrame(() => {
+        shell.classList.add("open");
+        attachPortal3D(portalObj, "thinking");
+        scrollBottom();
+      });
+
+      const startMs = performance.now();
+      const timerId = setInterval(() => {
+        portalObj.timer.textContent = ((performance.now() - startMs) / 1000).toFixed(1) + "s";
+      }, 100);
+
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        const res = await fetch(`${API_BASE}/upload`, { method: "POST", body: formData });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || "Upload failed.");
+
+        indexedPdfs = Array.isArray(data.indexed_pdfs) ? data.indexed_pdfs : [];
+        renderPdfTray();
+        clearInterval(timerId);
+
+        if (myToken === activePortalToken) {
+          portalObj.tag.textContent = `Indexed ${data.chunks_added} Chunks!`;
+          portalObj.frame.dataset.phase = "pdf";
+          window.ragChat3D?.setPhase("pdf");
+          setMood("pdf", "PDF Ready", "pdf");
+          await sleep(1050);
+          shell.classList.add("closing");
+          await sleep(340);
+          window.ragChat3D?.unmount(portalObj.slot);
+          shell.remove();
+        }
+        addSystemNote(`Indexed "${data.filename}" — ${data.pages} pages, ${data.chunks_added} chunks stored in ChromaDB.`);
+      } catch (err) {
+        clearInterval(timerId);
+        if (myToken === activePortalToken) {
+          window.ragChat3D?.unmount(portalObj.slot);
+          shell.remove();
+        }
+        showToast("Error: " + err.message, true);
+        setMood("error", "Upload Error", "offline");
+      } finally {
+        clearInterval(timerId);
+        uploadBtn.disabled = false;
+        trayUploadBtn.disabled = false;
+        pdfInput.value = "";
+      }
+    }
+
+    uploadBtn.addEventListener("click", () => pdfInput.click());
+    trayUploadBtn.addEventListener("click", () => pdfInput.click());
+    pdfInput.addEventListener("change", () => handleUpload(pdfInput.files[0]));
+
+    askForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      runQuestion(questionInput.value);
+    });
+
+    loadHealth();
+  </script>
+
+  <!-- Unified Three.js r187 Engine (PDF Pages + Router Prism + Web Globe ALL in ONE scene) -->
+  <script type="module">
+    import * as THREE from "three";
+
+    const parkEl = document.getElementById("canvas-park");
+    const canvas = document.getElementById("shared-3d-canvas");
+    const welcomeFrame = document.getElementById("welcome-frame");
+    const welcomeSlot = document.getElementById("welcome-slot");
+
+    function makePdfPageTexture() {
+      const c = document.createElement("canvas");
+      c.width = 160;
+      c.height = 216;
+      const ctx = c.getContext("2d");
+
+      ctx.fillStyle = "rgba(10, 28, 56, 0.96)";
+      ctx.fillRect(0, 0, c.width, c.height);
+
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 6;
+      ctx.strokeRect(5, 5, c.width - 10, c.height - 10);
+
+      ctx.fillStyle = "#22d3ee";
+      ctx.fillRect(22, 24, 92, 14);
+
+      ctx.fillStyle = "rgba(186, 230, 253, 0.72)";
+      for (let y = 58; y < 185; y += 18) {
+        const w = y === 130 ? 78 : y === 166 ? 62 : 114;
+        ctx.fillRect(22, y, w, 7);
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function createEngine() {
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(46, 2.3, 0.1, 60);
+      camera.position.set(0, 0.35, 5.2);
+
+      // Lights
+      scene.add(new THREE.AmbientLight(0xcbd5e1, 0.95));
+      const keyLight = new THREE.PointLight(0xa78bfa, 12, 18);
+      keyLight.position.set(0, 1.4, 3.2);
+      scene.add(keyLight);
+      const leftLight = new THREE.PointLight(0x22d3ee, 7, 14);
+      leftLight.position.set(-2.8, 0.4, 2.2);
+      scene.add(leftLight);
+      const rightLight = new THREE.PointLight(0xfbbf24, 7, 14);
+      rightLight.position.set(2.8, 0.4, 2.2);
+      scene.add(rightLight);
+
+      // Master drag rig
+      const rig = new THREE.Group();
+      scene.add(rig);
+
+      // 1) CENTER: Router Prism + Gyroscope Rings
+      const routerGroup = new THREE.Group();
+      rig.add(routerGroup);
+
+      const prismMat = new THREE.MeshStandardMaterial({
+        color: 0xa78bfa,
+        emissive: 0x6d28d9,
+        emissiveIntensity: 0.95,
+        metalness: 0.35,
+        roughness: 0.22,
+        transparent: true,
+        opacity: 1,
+      });
+      const prism = new THREE.Mesh(new THREE.OctahedronGeometry(0.6, 0), prismMat);
+      routerGroup.add(prism);
+
+      const cageMat = new THREE.MeshBasicMaterial({
+        color: 0xc4b5fd,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.42,
+      });
+      const cage = new THREE.Mesh(new THREE.IcosahedronGeometry(0.86, 1), cageMat);
+      routerGroup.add(cage);
+
+      const gRing1Mat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.72,
+      });
+      const gRing1 = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.022, 10, 64), gRing1Mat);
+      gRing1.rotation.x = Math.PI * 0.38;
+      routerGroup.add(gRing1);
+
+      const gRing2Mat = new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.55,
+      });
+      const gRing2 = new THREE.Mesh(new THREE.TorusGeometry(1.26, 0.016, 10, 64), gRing2Mat);
+      gRing2.rotation.x = -Math.PI * 0.34;
+      gRing2.rotation.y = Math.PI * 0.22;
+      routerGroup.add(gRing2);
+
+      // 2) LEFT: Cyan PDF Pages Cluster (3 fanned sheets)
+      const pdfGroup = new THREE.Group();
+      pdfGroup.position.set(-2.35, 0, 0);
+      rig.add(pdfGroup);
+
+      const pageTex = makePdfPageTexture();
+      const pages = [];
+      const pageMats = [];
+      for (let i = 0; i < 3; i++) {
+        const mat = new THREE.MeshStandardMaterial({
+          map: pageTex,
+          emissive: 0x0891b2,
+          emissiveIntensity: 0.4,
+          roughness: 0.25,
+          metalness: 0.15,
+          transparent: true,
+          opacity: 0.96,
+        });
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.84, 0.04), mat);
+        pdfGroup.add(mesh);
+        pages.push(mesh);
+        pageMats.push(mat);
+      }
+
+      // 3) RIGHT: Amber Web Globe + Satellites
+      const webGroup = new THREE.Group();
+      webGroup.position.set(2.35, 0, 0);
+      rig.add(webGroup);
+
+      const globeCoreMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.85,
+        metalness: 0.35,
+        roughness: 0.25,
+        transparent: true,
+        opacity: 1,
+      });
+      const globeCore = new THREE.Mesh(new THREE.SphereGeometry(0.38, 22, 22), globeCoreMat);
+      webGroup.add(globeCore);
+
+      const globeWireMat = new THREE.MeshBasicMaterial({
+        color: 0xfde68a,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.52,
+      });
+      const globeWire = new THREE.Mesh(new THREE.SphereGeometry(0.72, 14, 10), globeWireMat);
+      webGroup.add(globeWire);
+
+      const webOrbitMat = new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.6,
+      });
+      const webOrbit = new THREE.Mesh(new THREE.TorusGeometry(1.02, 0.016, 10, 64), webOrbitMat);
+      webOrbit.rotation.x = Math.PI * 0.42;
+      webGroup.add(webOrbit);
+
+      const satMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 1,
+      });
+      const satellites = new THREE.Group();
+      for (let i = 0; i < 3; i++) {
+        const sat = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), satMat);
+        const ang = (i * Math.PI * 2) / 3;
+        sat.position.set(Math.cos(ang) * 1.02, Math.sin(ang * 2) * 0.18, Math.sin(ang) * 1.02);
+        satellites.add(sat);
+      }
+      webGroup.add(satellites);
+
+      // Dynamic connector beams (PDF <-> Router <-> Web)
+      const pdfBeamGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-2.35, 0, 0),
+        new THREE.Vector3(0, 0, 0),
+      ]);
+      const pdfBeamMat = new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.65 });
+      const pdfBeam = new THREE.Line(pdfBeamGeo, pdfBeamMat);
+      rig.add(pdfBeam);
+
+      const webBeamGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(2.35, 0, 0),
+      ]);
+      const webBeamMat = new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.65 });
+      const webBeam = new THREE.Line(webBeamGeo, webBeamMat);
+      rig.add(webBeam);
+
+      // Traveling signal pulses along both links
+      const pdfPulseMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.95 });
+      const pdfPulse = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 10), pdfPulseMat);
+      rig.add(pdfPulse);
+
+      const webPulseMat = new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.95 });
+      const webPulse = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 10), webPulseMat);
+      rig.add(webPulse);
+
+      // Shockwave ring
+      const shockMat = new THREE.MeshBasicMaterial({
+        color: 0xa78bfa,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+      });
+      const shockRing = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.05, 8, 64), shockMat);
+      rig.add(shockRing);
+
+      // Oval swirling particle field
+      const pCount = 130;
+      const pPos = new Float32Array(pCount * 3);
+      const pMeta = [];
+      for (let i = 0; i < pCount; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 1.6 + Math.random() * 1.9;
+        const height = (Math.random() - 0.5) * 1.9;
+        const speed = 0.25 + Math.random() * 0.55;
+        pMeta.push({ angle, radius, height, speed });
+      }
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+      const pMat = new THREE.PointsMaterial({
+        color: 0xc4b5fd,
+        size: 0.07,
+        transparent: true,
+        opacity: 0.72,
+      });
+      const particles = new THREE.Points(pGeo, pMat);
+      rig.add(particles);
+
+      // Pointer drag rotation
+      let dragging = false;
+      let lastX = 0;
+      let lastY = 0;
+      let dragRotY = 0;
+      let dragRotX = 0;
+
+      canvas.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        canvas.setPointerCapture?.(e.pointerId);
+      });
+      canvas.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        dragRotY += (e.clientX - lastX) * 0.011;
+        dragRotX += (e.clientY - lastY) * 0.008;
+        dragRotX = Math.max(-0.85, Math.min(0.85, dragRotX));
+        lastX = e.clientX;
+        lastY = e.clientY;
+      });
+      const endDrag = () => { dragging = false; };
+      canvas.addEventListener("pointerup", endDrag);
+      canvas.addEventListener("pointercancel", endDrag);
+
+      // Animation state
+      let activeSlot = null;
+      let mode = "unified";
+      let modeTime = 0;
+      let shockT = 1;
+      let fallbackBurstFired = false;
+      let lastMs = performance.now();
+      let lastW = 0;
+      let lastH = 0;
+
+      // Smooth targets
+      const pdfTargetPos = new THREE.Vector3(-2.35, 0, 0);
+      const routerTargetPos = new THREE.Vector3(0, 0, 0);
+      const webTargetPos = new THREE.Vector3(2.35, 0, 0);
+      let pdfOpacity = 0.96;
+      let routerOpacity = 1;
+      let webOpacity = 1;
+
+      function setPhase(nextMode) {
+        mode = nextMode || "unified";
+        modeTime = 0;
+        fallbackBurstFired = false;
+
+        if (mode === "unified") {
+          shockT = 1;
+          keyLight.color.setHex(0xa78bfa);
+          pMat.color.setHex(0xc4b5fd);
+          prismMat.color.setHex(0xa78bfa);
+          prismMat.emissive.setHex(0x6d28d9);
+        } else if (mode === "pdf") {
+          shockT = 0;
+          shockMat.color.setHex(0x22d3ee);
+          keyLight.color.setHex(0x22d3ee);
+          pMat.color.setHex(0x67e8f9);
+        } else if (mode === "web") {
+          shockT = 0;
+          shockMat.color.setHex(0xfbbf24);
+          keyLight.color.setHex(0xfbbf24);
+          pMat.color.setHex(0xfde68a);
+        } else if (mode === "fallback") {
+          shockT = 0;
+          shockMat.color.setHex(0x22d3ee);
+          keyLight.color.setHex(0x22d3ee);
+          pMat.color.setHex(0x67e8f9);
+        } else if (mode === "error") {
+          shockT = 0;
+          shockMat.color.setHex(0xf87171);
+          keyLight.color.setHex(0xf87171);
+          pMat.color.setHex(0xfca5a5);
+          prismMat.color.setHex(0xf87171);
+          prismMat.emissive.setHex(0xb91c1c);
+        } else {
+          // thinking
+          shockT = 0;
+          shockMat.color.setHex(0xa78bfa);
+          keyLight.color.setHex(0xa78bfa);
+          pMat.color.setHex(0xc4b5fd);
+          prismMat.color.setHex(0xa78bfa);
+          prismMat.emissive.setHex(0x6d28d9);
+        }
+      }
+
+      function renderLoop() {
+        if (!activeSlot) return;
+
+        const w = activeSlot.clientWidth;
+        const h = activeSlot.clientHeight;
+        if (w > 20 && h > 20 && (w !== lastW || h !== lastH)) {
+          lastW = w;
+          lastH = h;
+          renderer.setSize(w, h, false);
+          const aspect = w / h;
+          camera.aspect = aspect;
+          camera.position.z = Math.min(9.4, Math.max(5.0, 8.2 / Math.max(aspect, 0.9)));
+          camera.updateProjectionMatrix();
+        }
+
+        const now = performance.now();
+        const dt = Math.min((now - lastMs) * 0.001, 0.05);
+        lastMs = now;
+        modeTime += dt;
+
+        const k = 1 - Math.exp(-5.5 * dt);
+
+        // Gently return rig after dragging
+        if (!dragging) {
+          dragRotX *= Math.pow(0.28, dt);
+          dragRotY *= Math.pow(0.58, dt);
+        }
+        rig.rotation.x = dragRotX;
+        rig.rotation.y = dragRotY + (mode === "unified" ? Math.sin(modeTime * 0.45) * 0.14 : 0);
+
+        // Determine layout targets per mode
+        let targetPdfScale = 1;
+        let targetRouterScale = 1;
+        let targetWebScale = 1;
+        let targetPdfOp = 0.96;
+        let targetRouterOp = 1;
+        let targetWebOp = 1;
+        let shatterFactor = 0;
+        let beamAlpha = 0.55;
+        let pulseSpeed = 0.55;
+
+        const isFallbackPdf = mode === "fallback" && modeTime < 0.62;
+        const isFallbackWeb = mode === "fallback" && modeTime >= 0.62;
+
+        if (isFallbackWeb && !fallbackBurstFired) {
+          fallbackBurstFired = true;
+          shockT = 0;
+          shockMat.color.setHex(0xfbbf24);
+          keyLight.color.setHex(0xfbbf24);
+          pMat.color.setHex(0xfde68a);
+        }
+
+        if (mode === "unified") {
+          pdfTargetPos.set(-2.35, Math.sin(modeTime * 1.4) * 0.09, 0);
+          routerTargetPos.set(0, Math.sin(modeTime * 1.7 + 1) * 0.08, 0.15);
+          webTargetPos.set(2.35, Math.sin(modeTime * 1.4 + 2) * 0.09, 0);
+          beamAlpha = 0.62;
+          pulseSpeed = 0.45;
+        } else if (mode === "thinking") {
+          pdfTargetPos.set(-1.95, Math.sin(modeTime * 3.8) * 0.1, 0);
+          routerTargetPos.set(0, 0, 0.25);
+          webTargetPos.set(1.95, Math.sin(modeTime * 3.8 + Math.PI) * 0.1, 0);
+          targetRouterScale = 1.12 + Math.sin(modeTime * 6.5) * 0.08;
+          beamAlpha = 0.9;
+          pulseSpeed = 1.65;
+        } else if (mode === "pdf" || isFallbackPdf) {
+          pdfTargetPos.set(0, 0, 0.45);
+          routerTargetPos.set(0.95, 0.22, -1.25);
+          webTargetPos.set(2.45, -0.05, -0.95);
+          targetPdfScale = 1.32;
+          targetRouterScale = 0.62;
+          targetWebScale = 0.68;
+          targetRouterOp = 0.3;
+          targetWebOp = 0.26;
+          beamAlpha = 0.25;
+          pulseSpeed = 1.1;
+          if (isFallbackPdf) {
+            shatterFactor = Math.max(0, (modeTime - 0.34) / 0.28);
+            targetPdfOp = Math.max(0.12, 0.96 - shatterFactor * 0.85);
+          }
+        } else if (mode === "web" || isFallbackWeb) {
+          pdfTargetPos.set(-2.45, -0.05, -0.95);
+          routerTargetPos.set(-0.95, 0.22, -1.25);
+          webTargetPos.set(0, 0, 0.45);
+          targetPdfScale = 0.66;
+          targetRouterScale = 0.62;
+          targetWebScale = 1.32;
+          targetPdfOp = mode === "fallback" ? 0.12 : 0.26;
+          targetRouterOp = 0.3;
+          beamAlpha = 0.25;
+          pulseSpeed = 1.1;
+        } else if (mode === "error") {
+          pdfTargetPos.set(-2.35, 0, -0.5);
+          routerTargetPos.set(Math.sin(modeTime * 46) * 0.12, 0, 0.2);
+          webTargetPos.set(2.35, 0, -0.5);
+          targetPdfOp = 0.3;
+          targetWebOp = 0.3;
+          beamAlpha = 0.15;
+          pulseSpeed = 0;
+        }
+
+        // Apply smooth transitions
+        pdfGroup.position.lerp(pdfTargetPos, k);
+        routerGroup.position.lerp(routerTargetPos, k);
+        webGroup.position.lerp(webTargetPos, k);
+
+        pdfGroup.scale.setScalar(THREE.MathUtils.lerp(pdfGroup.scale.x, targetPdfScale, k));
+        routerGroup.scale.setScalar(THREE.MathUtils.lerp(routerGroup.scale.x, targetRouterScale, k));
+        webGroup.scale.setScalar(THREE.MathUtils.lerp(webGroup.scale.x, targetWebScale, k));
+
+        pdfOpacity = THREE.MathUtils.lerp(pdfOpacity, targetPdfOp, k);
+        routerOpacity = THREE.MathUtils.lerp(routerOpacity, targetRouterOp, k);
+        webOpacity = THREE.MathUtils.lerp(webOpacity, targetWebOp, k);
+
+        // Animate Router Prism
+        const spinMul = mode === "thinking" ? 2.4 : 1.0;
+        prism.rotation.y += dt * 0.9 * spinMul;
+        prism.rotation.x += dt * 0.55 * spinMul;
+        cage.rotation.y -= dt * 0.45 * spinMul;
+        gRing1.rotation.z += dt * 1.05 * spinMul;
+        gRing2.rotation.z -= dt * 0.85 * spinMul;
+        prismMat.opacity = routerOpacity;
+        cageMat.opacity = routerOpacity * 0.42;
+        gRing1Mat.opacity = routerOpacity * 0.72;
+        gRing2Mat.opacity = routerOpacity * 0.55;
+
+        // Animate PDF Pages fan & shatter
+        pdfGroup.rotation.y = Math.sin(modeTime * 1.15) * 0.22;
+        pages.forEach((mesh, i) => {
+          const offset = i - 1;
+          const spread = 0.52 + shatterFactor * 1.45;
+          mesh.position.set(
+            offset * spread,
+            Math.sin(modeTime * 2.4 + i) * 0.05 + shatterFactor * (i === 1 ? 0.5 : -0.35),
+            -Math.abs(offset) * 0.16 + shatterFactor * 0.55
+          );
+          mesh.rotation.y = offset * -0.22 + shatterFactor * offset * 0.8;
+          mesh.rotation.z = offset * -0.06 + shatterFactor * offset * 0.45;
+          pageMats[i].opacity = pdfOpacity;
+        });
+
+        // Animate Web Globe & Satellites
+        const webSpin = mode === "web" || isFallbackWeb ? 1.8 : mode === "thinking" ? 1.6 : 0.8;
+        globeWire.rotation.y += dt * 0.75 * webSpin;
+        globeCore.rotation.y -= dt * 0.4 * webSpin;
+        satellites.rotation.y += dt * 1.2 * webSpin;
+        satellites.rotation.x = Math.sin(modeTime * 1.4) * 0.2;
+        webOrbit.rotation.z -= dt * 0.55 * webSpin;
+        globeCoreMat.opacity = webOpacity;
+        globeWireMat.opacity = webOpacity * 0.52;
+        webOrbitMat.opacity = webOpacity * 0.6;
+        satMat.opacity = webOpacity;
+
+        // Dynamic connector beams
+        const pdfArr = pdfBeamGeo.attributes.position.array;
+        pdfArr[0] = pdfGroup.position.x; pdfArr[1] = pdfGroup.position.y; pdfArr[2] = pdfGroup.position.z;
+        pdfArr[3] = routerGroup.position.x; pdfArr[4] = routerGroup.position.y; pdfArr[5] = routerGroup.position.z;
+        pdfBeamGeo.attributes.position.needsUpdate = true;
+        pdfBeamMat.opacity = beamAlpha;
+
+        const webArr = webBeamGeo.attributes.position.array;
+        webArr[0] = routerGroup.position.x; webArr[1] = routerGroup.position.y; webArr[2] = routerGroup.position.z;
+        webArr[3] = webGroup.position.x; webArr[4] = webGroup.position.y; webArr[5] = webGroup.position.z;
+        webBeamGeo.attributes.position.needsUpdate = true;
+        webBeamMat.opacity = beamAlpha;
+
+        // Traveling signal pulses
+        const showPulses = pulseSpeed > 0 && (mode === "unified" || mode === "thinking");
+        pdfPulse.visible = showPulses;
+        webPulse.visible = showPulses;
+        if (showPulses) {
+          const t1 = (modeTime * pulseSpeed) % 1;
+          const t2 = (modeTime * pulseSpeed + 0.5) % 1;
+          pdfPulse.position.lerpVectors(routerGroup.position, pdfGroup.position, t1);
+          webPulse.position.lerpVectors(routerGroup.position, webGroup.position, t2);
+        }
+
+        // Shockwave ring
+        if (shockT < 1) {
+          shockT = Math.min(shockT + dt * 1.55, 1);
+          shockRing.scale.setScalar(0.8 + shockT * 4.2);
+          shockMat.opacity = (1 - shockT) * 0.78;
+        } else {
+          shockMat.opacity = 0;
+        }
+
+        // Ambient swirling particles
+        const posArr = pGeo.attributes.position.array;
+        for (let i = 0; i < pCount; i++) {
+          const m = pMeta[i];
+          const a = m.angle + modeTime * m.speed * (mode === "thinking" ? 1.8 : 0.8);
+          posArr[i * 3] = Math.cos(a) * m.radius * 1.35;
+          posArr[i * 3 + 1] = m.height + Math.sin(modeTime * 1.5 + i) * 0.1;
+          posArr[i * 3 + 2] = Math.sin(a) * m.radius * 0.62 - 0.6;
+        }
+        pGeo.attributes.position.needsUpdate = true;
+
+        renderer.render(scene, camera);
+      }
+
+      canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
+
+      return {
+        mount(slotEl, initialPhase) {
+          activeSlot = slotEl;
+          lastW = 0;
+          lastH = 0;
+          dragRotX = 0;
+          dragRotY = 0;
+          slotEl.appendChild(canvas);
+          setPhase(initialPhase);
+          lastMs = performance.now();
+          renderer.setAnimationLoop(renderLoop);
+          return true;
+        },
+        setPhase,
+        unmount(slotEl) {
+          if (slotEl && activeSlot !== slotEl) return;
+          activeSlot = null;
+          renderer.setAnimationLoop(null);
+          parkEl.appendChild(canvas);
+        },
+      };
+    }
+
+    try {
+      window.ragChat3D = createEngine();
+      if (initWelcomeSlot && initWelcomeSlot.isConnected) {
+        const ok = window.ragChat3D.mount(initWelcomeSlot, "unified");
+        if (!ok && welcomeFrame) welcomeFrame.classList.add("no-webgl");
+      }
+    } catch (err) {
+      console.warn("WebGL unavailable; using CSS 3D fallback:", err);
+      window.ragChat3D = { mount: () => false, setPhase() {}, unmount() {} };
+      if (welcomeFrame) welcomeFrame.classList.add("no-webgl");
+    }
+  </script>
+</body>
+</html>
