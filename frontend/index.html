@@ -103,6 +103,7 @@
 
     /* Top bar */
     .topbar {
+      flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -331,13 +332,19 @@
       flex: 1;
       min-height: 0;
       overflow-y: auto;
-      padding: 8px 6px 24px;
+      overflow-anchor: none;
+      padding: 8px 6px 32px;
+      scroll-padding-bottom: 32px;
       perspective: 1400px;
       display: flex;
       flex-direction: column;
       gap: 16px;
       scrollbar-width: thin;
       scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
+    }
+    /* Prevent Flexbox from shrinking 3D portals or message cards when chat overflows */
+    .chat-viewport > * {
+      flex-shrink: 0;
     }
 
     /* Single unified welcome stage (no split option buttons) */
@@ -774,6 +781,7 @@
 
     /* Single bottom input dock */
     .dock {
+      flex-shrink: 0;
       display: flex;
       align-items: center;
       gap: 8px;
@@ -903,7 +911,7 @@
 
   <!-- Core UI + FastAPI + In-Chat 3D Choreography -->
   <script>
-   const API_BASE = "https://adaptive-rag-assistant-60me.onrender.com";
+    const API_BASE = "https://adaptive-rag-assistant-60me.onrender.com";
     const MAX_PDF_BYTES = 5 * 1024 * 1024;
 
     const bodyEl = document.body;
@@ -953,10 +961,25 @@
         behavior: smooth ? "smooth" : "auto",
       });
     }
-function dismissWelcome() {
+
+    function followBottom(durationMs = 520, guardEl = null) {
+      const endAt = performance.now() + durationMs;
+      const tick = () => {
+        if (guardEl && (!guardEl.isConnected || guardEl.classList.contains("closing"))) {
+          return;
+        }
+        scrollBottom(false);
+        if (performance.now() < endAt) {
+          requestAnimationFrame(tick);
+        }
+      };
+      requestAnimationFrame(tick);
+    }
+
+    function dismissWelcome() {
       if (!welcomeCard || !welcomeCard.isConnected) return;
-      if (typeof welcomeSlot !== "undefined" && welcomeSlot) {
-        window.ragChat3D?.unmount(welcomeSlot);
+      if (initWelcomeSlot) {
+        window.ragChat3D?.unmount(initWelcomeSlot);
       }
       welcomeCard.remove();
     }
@@ -1251,7 +1274,7 @@ function dismissWelcome() {
       row.appendChild(tilt);
       chatViewport.appendChild(row);
       bindTilt(tilt);
-      scrollBottom();
+      requestAnimationFrame(() => scrollBottom());
 
       flipBtn.addEventListener("click", () => card.classList.add("flipped"));
       unflipBtn.addEventListener("click", () => card.classList.remove("flipped"));
@@ -1273,6 +1296,11 @@ function dismissWelcome() {
         replaySlot.appendChild(pObj.frame);
         replaySlot.classList.add("open");
         attachPortal3D(pObj, kind);
+        setTimeout(() => {
+          if (myToken === activePortalToken && replayOpen) {
+            row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        }, 380);
 
         activeCloseReplay = () => {
           replayOpen = false;
@@ -1312,7 +1340,7 @@ function dismissWelcome() {
       tilt.appendChild(card);
       row.appendChild(tilt);
       chatViewport.appendChild(row);
-      scrollBottom();
+      requestAnimationFrame(() => scrollBottom());
     }
 
     function addSystemNote(text) {
@@ -1321,7 +1349,7 @@ function dismissWelcome() {
       div.className = "system-pill-card";
       div.textContent = text;
       chatViewport.appendChild(div);
-      scrollBottom();
+      requestAnimationFrame(() => scrollBottom());
     }
 
     async function runQuestion(question) {
@@ -1345,9 +1373,10 @@ function dismissWelcome() {
       chatViewport.appendChild(shell);
 
       requestAnimationFrame(() => {
+        void shell.offsetHeight;
         shell.classList.add("open");
         attachPortal3D(portalObj, "thinking");
-        scrollBottom();
+        followBottom(520, shell);
       });
 
       const startMs = performance.now();
@@ -1449,9 +1478,10 @@ function dismissWelcome() {
       shell.appendChild(portalObj.frame);
       chatViewport.appendChild(shell);
       requestAnimationFrame(() => {
+        void shell.offsetHeight;
         shell.classList.add("open");
         attachPortal3D(portalObj, "thinking");
-        scrollBottom();
+        followBottom(520, shell);
       });
 
       const startMs = performance.now();
